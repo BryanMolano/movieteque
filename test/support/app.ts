@@ -19,6 +19,9 @@ import { connect } from './connect';
 
 export const PASSWORD = 'Prueba123';
 
+/** Las películas de las pruebas. La API guarda una sola vez cada id. */
+const MOVIES = { 'Parásitos': 496243, 'Oldboy': 670, 'Titane': 630240, 'Paddington 2': 346648, 'La más comentada': 1 };
+
 /** Lo que se espera para dar por hecho que algo no llegó. Lo que sí llega tarda unos 20 ms. */
 const QUIET = 300;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -236,10 +239,10 @@ export class Person extends Visitor
     return member?.id;
   }
 
-  async recommend(groupId: string, movieName = 'Parásitos', message?: string)
+  async recommend(groupId: string, movieName: keyof typeof MOVIES = 'Parásitos', message?: string)
   {
     const { status, body } = await this.post<Recommendation>(`/recommendation/${groupId}`, {
-      movieId: 496243, moviePoster: '/poster.jpg', movieName, USER_LOCALE: 'es-CO', priority: 8, message,
+      movieId: MOVIES[movieName], moviePoster: '/poster.jpg', movieName, USER_LOCALE: 'es-CO', priority: 8, message,
     });
     if (status !== 201) throw new Error(`${this.username} no pudo recomendar: ${JSON.stringify(body)}`);
     return body.id;

@@ -83,6 +83,12 @@ export class MemberService
     return new Set(members.map(({user}) => user.id));
   }
 
+  /** Quien está hoy en el grupo, aunque esté baneado. Quien salió no está, ni quien no ha aceptado la invitación. */
+  findInGroup(userId: string, groupId: string)
+  {
+    return this.memberRepository.findOneBy({ user: { id: userId }, group: { id: groupId }, role: In([ValidRoles.Admin, ValidRoles.User]) });
+  }
+
   // async update(id: string, updateMemberDto: UpdateMemberDto, user: User) 
   // {
   //   await this.findOne(id, user); 

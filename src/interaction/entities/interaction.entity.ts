@@ -9,6 +9,7 @@ import {
 } from "typeorm";
 import { Member } from "src/member/entities/member.entity";
 import { Recommendation } from "src/recommendation/entities/recommendation.entity";
+import { User } from "src/user/entities/user.entity";
 
 export enum InteractionState
 {
@@ -45,13 +46,19 @@ export class Interaction
   })
   rating: number;
 
+  // Queda vacío cuando quien la escribió sale del grupo
   @ManyToOne(() => Member,
     {
       onDelete: 'CASCADE'
     }
   )
   @JoinColumn({name: 'member_id'})
-  member: Member;
+  member: Member | null;
+
+  // Quién la escribió, siga o no en el grupo. Falta en las que guardó la API antes de tener esta columna: ver authorOf
+  @ManyToOne(() => User)
+  @JoinColumn({name: 'user_id', foreignKeyConstraintName: 'FK_interactions_user'})
+  user: User;
 
   @ManyToOne(() => Recommendation,
     {
@@ -87,3 +94,9 @@ export class Interaction
   })
   number:number;
 }
+
+/** Quién escribió una reseña. Necesita las relaciones user y member.user. */
+export const authorOf = ({ user, member }: Interaction) => user ?? member?.user;
+
+/** Las condiciones para buscar lo que escribió una persona. */
+export const writtenBy = (userId: string) => [{ user: { id: userId } }, { member: { user: { id: userId } } }];

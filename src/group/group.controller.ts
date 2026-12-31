@@ -4,6 +4,8 @@ import { CreateGroupDto } from './dto/create-group.dto';
 import { UpdateGroupDto } from './dto/update-group.dto';
 import { PaginationDto } from './dto/pagination.dto';
 import { GetUser } from 'src/auth/decorators/get-user.decorator';
+import { GetMember } from 'src/auth/decorators/get-member.decorator';
+import { Member } from 'src/member/entities/member.entity';
 import { User } from 'src/user/entities/user.entity';
 import { AuthGuard } from '@nestjs/passport';
 import { ValidRoles } from 'src/auth/interfaces/valid-roles.interface';
@@ -146,9 +148,9 @@ export class GroupController
 
   @Post(':id/exitGroup')
   @Auth(ValidRoles.User)
-  exitGroup(@Param('id', ParseUUIDPipe) groupId: string , @GetUser() user: User) 
+  exitGroup(@GetMember() member: Member, @GetUser() user: User) 
   {
-    return this.groupService.exitGroup(groupId, user);
+    return this.groupService.exitGroup(member, user);
   }
 
   @Post(':id/changeMemberRole')
@@ -238,9 +240,9 @@ export class GroupController
 
   @Post(':id/deleteMember')
   @Auth(ValidRoles.Invited)
-  deleteMember(@Param('id', ParseUUIDPipe) groupId: string, @GetUser() user: User) 
+  deleteMember(@GetMember() member: Member, @GetUser() user: User) 
   {
-    return this.groupService.deleteMember(groupId, user);
+    return this.groupService.exitGroup(member, user);
   }
 
 }

@@ -5,11 +5,15 @@ import { User } from 'src/user/entities/user.entity';
 import { Repository } from 'typeorm';
 import { CreateInteractionDto } from './dto/create-interaction.dto';
 import { UpdateInteractionDto } from './dto/update-interaction.dto';
-import { Interaction} from './entities/interaction.entity';
+import { authorOf, Interaction, InteractionType, writtenBy } from './entities/interaction.entity';
 import { Member } from 'src/member/entities/member.entity';
+import { MemberService } from 'src/member/member.service';
 import { RecommendationState } from 'src/recommendation/interfaces/recommendation-state';
 import { MailService } from 'src/mail/mail.service';
 import { UserService } from 'src/user/user.service';
+
+// Una reseña privada es para quien recomendó: si ya no está en el grupo, no la leería nadie
+const RECOMMENDER_LEFT = 'the person who recommended it left the group, so the interaction has to be public';
 
 @Injectable()
 export class InteractionService 
@@ -23,6 +27,7 @@ export class InteractionService
     private readonly interactionRepository: Repository<Interaction>,
     @InjectRepository(Member)
     private readonly memberRepository: Repository<Member>,
+    private readonly memberService: MemberService,
     private readonly mailService: MailService,
     private readonly userService: UserService,
   ) 
@@ -51,12 +56,15 @@ export class InteractionService
       })
       if(!member) throw new ForbiddenException('Member not found in this group for this user');
 
+      const recommender = await this.memberService.findInGroup(recommendation.user.id, groupId);
+      if(!recommender && type === InteractionType.PRIVATE) throw new ForbiddenException(RECOMMENDER_LEFT);
+
       const maxInteractionInDB= await this.interactionRepository.findOne({
-        where:{
-          member: {id: memberId},
+        where: writtenBy(user.id).map((author) => ({
+          ...author,
           recommendation: {id: recommendationId},
           type: type
-        },
+        })),
         order:{
           number: 'DESC'
         }
@@ -78,6 +86,7 @@ export class InteractionService
         response,
         rating,
         member,
+        user,
         recommendation,
         state,
         type,
@@ -87,18 +96,18 @@ export class InteractionService
       await this.interactionRepository.save(interaction);
 
 
-      const recommender = await this.userService.findAccount(recommendation.user.id);
+      const account = recommender && recommendation.user.id !== user.id ? await this.userService.findAccount(recommendation.user.id) : null;
 
-      if(recommender?.isEmailVerified && recommender.isNotificationEnable && recommender.id !== user.id)
+      if(account?.isEmailVerified && account.isNotificationEnable)
       {
         const recommendationLink = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/recommendation/${recommendation.id}`;
 
         void this.mailService.sendHtmlEmail(
-          recommender.email,
+          account.email,
           `Movieteque - Nueva interacción en tu recomendación de ${recommendation.movie.name}`,
           'NUEVA INTERACCIÓN',
           `
-            <p>Hola <b>${recommender.username}</b>,</p>
+            <p>Hola <b>${account.username}</b>,</p>
             <p><b>${user.username}</b> acaba de interactuar con tu recomendación en el grupo <b>${recommendation.group.name}</b>:</p>
             
             <div style="background-color: #0B2833; color: #CBD3D6; padding: 15px; text-align: center; font-size: 24px; font-weight: bold; letter-spacing: 5px; border: 2px solid #617B85; box-shadow: 4px 4px 0px #595149; margin: 25px 0;">
@@ -132,11 +141,11 @@ export class InteractionService
     {
       const interaction = await this.interactionRepository.findOne({
         where: { id: deleteInteractionDto.id, recommendation: { group: { id: groupId } } },
-        relations: { recommendation: true, member: { user: true } },
+        relations: { recommendation: true, user: true, member: { user: true } },
       });
 
       if(!interaction) throw new ForbiddenException('Interaction not found');
-      if(interaction.member.user.id !== user.id) throw new ForbiddenException('You can only delete your own interactions');
+      if(authorOf(interaction)?.id !== user.id) throw new ForbiddenException('You can only delete your own interactions');
       if(interaction.recommendation.recommendationState === RecommendationState.Inactive) 
       {
         throw new ForbiddenException('Cannot delete an interaction from an inactive recommendation');
@@ -170,10 +179,11 @@ export class InteractionService
 
         },
         relations:{
+          user: true,
           member: {
             user: true
           },
-          recommendation: {group: true}
+          recommendation: {group: true, user: true}
         }
       }
       )
@@ -183,7 +193,9 @@ export class InteractionService
       {
         if(recommendation.recommendationState === RecommendationState.Inactive) throw new ForbiddenException('Cannot update an interaction from an inactive recommendation');
       }
-      if(interaction.member.user.id !== user.id) throw new ForbiddenException('You can only update your own interactions');
+      if(authorOf(interaction)?.id !== user.id) throw new ForbiddenException('You can only update your own interactions');
+      const becomesPrivate = updateInteractionDto.type === InteractionType.PRIVATE && interaction.type !== InteractionType.PRIVATE;
+      if(becomesPrivate && !await this.memberService.findInGroup(interaction.recommendation.user.id, groupId)) throw new ForbiddenException(RECOMMENDER_LEFT);
       const updatedInteraction = Object.assign(
         interaction, updateInteractionDto
       )

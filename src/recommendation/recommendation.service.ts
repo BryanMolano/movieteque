@@ -12,7 +12,7 @@ import { ActivateDesactivateRecommendationDto } from './dto/activate-desactivate
 import { RecommendationState } from './interfaces/recommendation-state';
 import { Member } from 'src/member/entities/member.entity';
 import { MemberService } from 'src/member/member.service';
-import { Interaction, InteractionType } from 'src/interaction/entities/interaction.entity';
+import { authorOf, Interaction, InteractionType, writtenBy } from 'src/interaction/entities/interaction.entity';
 import { ValidRoles } from 'src/auth/interfaces/valid-roles.interface';
 import { MailService } from 'src/mail/mail.service';
 
@@ -161,14 +161,18 @@ export class RecommendationService
         ? { recommendation: { id } }
         : [
           { recommendation: { id }, type: InteractionType.PUBLIC },
-          { recommendation: { id }, member: { user: { id: user.id } } },
+          ...writtenBy(user.id).map((author) => ({ ...author, recommendation: { id } })),
         ];
       // Cada lista se pide aparte: juntas, la base devuelve todas las combinaciones. Los mensajes tienen su propia ruta
       const [members, interactions] = await Promise.all([
         this.memberRepository.find({ where: { group: { id: recommendation.group.id } }, relations: { user: true } }),
-        this.interactionRepository.find({ where: visible, relations: { member: { user: true } } }),
+        this.interactionRepository.find({ where: visible, relations: { user: true, member: { user: true } } }),
       ]);
-      return { ...recommendation, group: { ...recommendation.group, members }, interactions };
+      return {
+        ...recommendation,
+        group: { ...recommendation.group, members },
+        interactions: interactions.map((interaction) => ({ ...interaction, user: authorOf(interaction) })),
+      };
     }
     catch (error) 
     {

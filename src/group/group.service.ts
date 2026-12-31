@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, InternalServerErro
 import { CreateGroupDto } from './dto/create-group.dto';
 import { UpdateGroupDto } from './dto/update-group.dto';
 import { InjectRepository} from '@nestjs/typeorm';
-import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
+import { DataSource, Repository, SelectQueryBuilder } from 'typeorm';
 import { Group, GroupType } from './entities/group.entity';
 import { PaginationDto } from './dto/pagination.dto';
 import { User } from 'src/user/entities/user.entity';
@@ -20,7 +20,6 @@ import { InviteMemberDto } from './dto/invite-member.dto';
 import { UserService } from 'src/user/user.service';
 import { Interaction } from 'src/interaction/entities/interaction.entity';
 import { Recommendation } from 'src/recommendation/entities/recommendation.entity';
-import { Message } from 'src/recommendation/entities/message.entity';
 
 // Este servicio tiene un problema de optimizacion, el guard member-role.guard ya verifica que el usaurio sea parte
 // del grupo enviado por id en los params de cada método necesario en el contorlador, pero acá en algunos metodos
@@ -38,12 +37,8 @@ export class GroupService
     private readonly groupRepository : Repository<Group>,
     @InjectRepository(Member)
     private readonly memberRepository : Repository<Member>,
-    @InjectRepository(Interaction)
-    private readonly interactionRepository: Repository<Interaction>,
     @InjectRepository(Recommendation)
     private readonly recommendationRepository: Repository<Recommendation>,
-    @InjectRepository(Message)
-    private readonly messageRepository: Repository<Message>,
     private readonly memberService: MemberService,
     private readonly jwtService: JwtService,
     private readonly fileService: FileService,
@@ -577,108 +572,22 @@ export class GroupService
   
   }
 
-  async deleteMember(groupId: string, user: User)
+  /** Saca a alguien del grupo sin borrar nada: lo que recomendó y lo que escribió se queda, a su nombre. */
+  async exitGroup(member: Member, user: User)
   {
     try
     {
-      const group = await this.groupRepository.findOneBy({id: groupId});
-      if(!group) throw new NotFoundException('the group does not exist')
-      const member = await this.memberRepository.findOne({
-        where:{
-          user:{
-            id:user.id
-          },
-          group:{
-            id:groupId
-          }
-        }
-      });
-      if(member) 
+      await this.dataSource.transaction(async (manager) =>
       {
-        await this.memberRepository.remove(member)
-      }
+        // Las reseñas se borran con su miembro. Se bloquea para que no entre otra mientras estas se pasan a la persona
+        await manager.findOne(Member, { where: { id: member.id }, lock: { mode: 'pessimistic_write' } });
+        await manager.update(Interaction, { member: { id: member.id } }, { member: null, user, updatedAt: () => '"updatedAt"' });
+        await manager.delete(Member, member.id);
+      });
     }
     catch(error)
     {
       this.handleDBExceptions(error)
-    }
-  }
-
-  async exitGroup(groupId: string, user: User)
-  {
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-    try 
-    {
-      const group = await this.findOne(groupId, user)
-      if(!group) throw new NotFoundException('the group does not exist')
-      const member = await this.memberRepository.findOne({
-        where:{
-          group:{
-            id: groupId
-          },
-          user:{
-            id: user.id
-          }
-        }
-      })
-      if(!member) throw new NotFoundException('you are not part of the group')
-      const recommendations = await this.recommendationRepository.find({
-        where:{
-          group:{
-            id: groupId
-          },
-          user:{
-            id: user.id
-          }
-        }
-      })
-      if(recommendations && recommendations.length > 0)
-      {
-        const recommendationIds = recommendations.map(rec => rec.id);
-
-        const messages = await this.messageRepository.find({
-          where: {
-            recommendation: {
-              id: In(recommendationIds) 
-            }
-          }
-        });
-
-        if(messages && messages.length > 0)
-        {
-          await queryRunner.manager.remove(messages);
-        }
-      }
-      const interactions = await this.interactionRepository.find({
-        where:{
-          member:{
-            id: member.id
-          }
-        }
-      })
-
-      if(interactions && interactions.length > 0)
-      {
-        await queryRunner.manager.remove(interactions)
-      }
-      if(recommendations && recommendations.length > 0)
-      {
-        await queryRunner.manager.remove(recommendations)
-      }
-      await queryRunner.manager.remove(member);
-
-      await queryRunner.commitTransaction();
-    }
-    catch (error) 
-    {
-      await queryRunner.rollbackTransaction();
-      this.handleDBExceptions(error)
-    }
-    finally
-    {
-      await queryRunner.release();
     }
   }
 }
