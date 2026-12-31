@@ -1,4 +1,4 @@
-import {IsEnum, IsNotEmpty, IsOptional, IsString, IsUrl, MinLength, minLength} from "class-validator";
+import {IsEnum, IsNotEmpty, IsOptional, IsString, MinLength} from "class-validator";
 import {GroupType} from "../entities/group.entity";
 
 export class CreateGroupDto
@@ -12,10 +12,5 @@ export class CreateGroupDto
   @IsEnum(GroupType)
   @IsOptional()
   type: GroupType;
-
-  @IsString()
-  @IsUrl()
-  @IsOptional()
-  imgUrl?: string;
 
 }

@@ -29,7 +29,7 @@ export class MessageWsService
   {
     const newMessage = this.messageRepository.create({
       message: payload.message,
-      user: client.user,
+      user: client.data.user,
       recommendation: {id:payload.recommendationId} 
     })
     await this.messageRepository.save(newMessage);

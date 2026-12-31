@@ -6,10 +6,11 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { Message } from 'src/recommendation/entities/message.entity';
 import { Recommendation } from 'src/recommendation/entities/recommendation.entity';
 import { User } from 'src/user/entities/user.entity';
+import { MemberModule } from 'src/member/member.module';
 
 @Module({
   providers: [MessageWsGateway, MessageWsService],
-  imports: [AuthModule,TypeOrmModule.forFeature([Recommendation, Message, User])]
+  imports: [AuthModule, MemberModule, TypeOrmModule.forFeature([Recommendation, Message, User])]
 })
 export class MessageWsModule 
 {}

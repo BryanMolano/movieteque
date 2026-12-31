@@ -8,8 +8,8 @@ import { UpdateInteractionDto } from './dto/update-interaction.dto';
 import { Interaction} from './entities/interaction.entity';
 import { Member } from 'src/member/entities/member.entity';
 import { RecommendationState } from 'src/recommendation/interfaces/recommendation-state';
-import { group } from 'console';
 import { MailService } from 'src/mail/mail.service';
+import { UserService } from 'src/user/user.service';
 
 @Injectable()
 export class InteractionService 
@@ -24,6 +24,7 @@ export class InteractionService
     @InjectRepository(Member)
     private readonly memberRepository: Repository<Member>,
     private readonly mailService: MailService,
+    private readonly userService: UserService,
   ) 
   {}
   async create(createInteractionDto: CreateInteractionDto, groupId:string, user:User) 
@@ -86,20 +87,18 @@ export class InteractionService
       await this.interactionRepository.save(interaction);
 
 
-      const shouldNotify = recommendation.user.isEmailVerified && 
-                           recommendation.user.isNotificationEnable && 
-                           recommendation.user.id !== user.id;
+      const recommender = await this.userService.findAccount(recommendation.user.id);
 
-      if(shouldNotify)
+      if(recommender?.isEmailVerified && recommender.isNotificationEnable && recommender.id !== user.id)
       {
         const recommendationLink = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/recommendation/${recommendation.id}`;
 
         void this.mailService.sendHtmlEmail(
-          recommendation.user.email,
+          recommender.email,
           `Movieteque - Nueva interacción en tu recomendación de ${recommendation.movie.name}`,
           'NUEVA INTERACCIÓN',
           `
-            <p>Hola <b>${recommendation.user.username}</b>,</p>
+            <p>Hola <b>${recommender.username}</b>,</p>
             <p><b>${user.username}</b> acaba de interactuar con tu recomendación en el grupo <b>${recommendation.group.name}</b>:</p>
             
             <div style="background-color: #0B2833; color: #CBD3D6; padding: 15px; text-align: center; font-size: 24px; font-weight: bold; letter-spacing: 5px; border: 2px solid #617B85; box-shadow: 4px 4px 0px #595149; margin: 25px 0;">
@@ -127,27 +126,20 @@ export class InteractionService
       this.handleDBExceptions(error);
     }
   }
-  async delete(deleteInteractionDto: {id: string}) 
+  async delete(deleteInteractionDto: {id: string}, groupId: string, user: User) 
   {
     try 
     {
       const interaction = await this.interactionRepository.findOne({
-        where: { id: deleteInteractionDto.id },
-        relations: ['recommendation'] 
+        where: { id: deleteInteractionDto.id, recommendation: { group: { id: groupId } } },
+        relations: { recommendation: true, member: { user: true } },
       });
 
       if(!interaction) throw new ForbiddenException('Interaction not found');
-
-      const recommendation = await this.recommendationRepository.findOne({
-        where: { id: interaction.recommendation.id }
-      });
-
-      if(recommendation) 
+      if(interaction.member.user.id !== user.id) throw new ForbiddenException('You can only delete your own interactions');
+      if(interaction.recommendation.recommendationState === RecommendationState.Inactive) 
       {
-        if(recommendation.recommendationState === RecommendationState.Inactive) 
-        {
-          throw new ForbiddenException('Cannot delete an interaction from an inactive recommendation');
-        }
+        throw new ForbiddenException('Cannot delete an interaction from an inactive recommendation');
       }
 
       await this.interactionRepository.remove(interaction);

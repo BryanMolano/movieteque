@@ -5,7 +5,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { User } from 'src/user/entities/user.entity';
+import { ACCOUNT_COLUMNS, User } from 'src/user/entities/user.entity';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy)
@@ -26,7 +26,7 @@ export class JwtStrategy extends PassportStrategy(Strategy)
   async validate(payload: JwtPayload): Promise<User>
   {
     const { id } = payload;
-    const user = await this.userRepository.findOneBy({ id});
+    const user = await this.userRepository.findOne({ where: { id }, select: ACCOUNT_COLUMNS });
     if (!user)
     {
       throw new UnauthorizedException('token not valid');

@@ -71,8 +71,7 @@ export class UserController
       currentImage= await this.fileService.uploadProfileImage(file);
 
     }
-    updateData.imgUrl = currentImage;
-    return this.userService.update(user, updateData)
+    return this.userService.update(user, updateData, currentImage)
   }
 
   @Post('verify-email')

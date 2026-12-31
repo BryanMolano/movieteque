@@ -1,10 +1,10 @@
 import { BadRequestException, ForbiddenException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import * as crypto from 'crypto';
 import { ILike, Not, Repository } from 'typeorm';
 import { UpdateUserDto } from './dto/update-user.dto';
-import { User } from './entities/user.entity';
+import { ACCOUNT_COLUMNS, User } from './entities/user.entity';
+import { UserCodeService } from './user-code.service';
 import { MailService } from 'src/mail/mail.service';
 import { VerificationEmailDto } from './dto/verification-email.dto';
 
@@ -16,6 +16,7 @@ export class UserService
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
     private readonly mailService: MailService,
+    private readonly userCodeService: UserCodeService,
   )
   {
   }
@@ -58,7 +59,7 @@ export class UserService
     }
   }
 
-  async update(user:User, updateUserDto : UpdateUserDto) 
+  async update(user:User, updateUserDto : UpdateUserDto, imgUrl: string) 
   {
     try
     {
@@ -89,21 +90,21 @@ export class UserService
             password: newPasswordEncrypted, 
             description: updateUserDto.description, 
             username: updateUserDto.username,
-            imgUrl: updateUserDto.imgUrl,
+            imgUrl,
           })
           if(!updatedUser) throw new NotFoundException('user not found')
           await this.userRepository.save(updatedUser);
-          return updatedUser; 
+          return await this.findAccount(user.id);
         }
       }
       const updatedUser = await this.userRepository.preload({id: user.id, 
         description: updateUserDto.description, 
         username: updateUserDto.username,
-        imgUrl: updateUserDto.imgUrl,
+        imgUrl,
       })
       if(!updatedUser) throw new NotFoundException('user not found')
       await this.userRepository.save(updatedUser);
-      return updatedUser; 
+      return await this.findAccount(user.id);
     }
     catch(error)
     {
@@ -121,6 +122,7 @@ export class UserService
         where:{
           id: id
         },
+        select: ['id', 'username', 'imgUrl', 'description', 'createdAt'],
       })
       return userfound;
     }
@@ -128,6 +130,12 @@ export class UserService
     {
       this.handleDBExceptions(error)
     }
+  }
+
+  /** Con el correo y las preferencias: solo para responderle a esa misma persona o para escribirle. */
+  findAccount(id: string)
+  {
+    return this.userRepository.findOne({ where: { id }, select: ACCOUNT_COLUMNS });
   }
 
   private handleDBExceptions(error) 
@@ -142,10 +150,7 @@ export class UserService
   {
     try 
     {
-      const verificationCode= crypto.randomInt(100000, 999999).toString();
-      const hashedToken= bcrypt.hashSync(verificationCode, 10);
-      user.verificationCode= hashedToken;
-      await this.userRepository.save(user);
+      const verificationCode= await this.userCodeService.create(user.id, 'verifyEmail');
       // await this.mailService.sendPlainTextEmail(
       //   user.email,
       //   `MOVIETEQUE - Email verification code for: ${user.username}`,
@@ -176,7 +181,7 @@ export class UserService
             ${verificationCode}
           </div>
           
-          <p>Si no solicitaste esto, puedes ignorar este mensaje.</p>
+          <p>El código vence en 15 minutos. Si no solicitaste esto, puedes ignorar este mensaje.</p>
         ` 
       )
     }
@@ -190,16 +195,9 @@ export class UserService
     try 
     {
       const {verificationCode}= verificationEmailDto;
-      if(!user) throw new BadRequestException('there is no user');
-      if(!user.verificationCode) throw new BadRequestException('there is no verification code for this user');
-      if(!bcrypt.compareSync( verificationCode, user.verificationCode))
-      {
-        throw new BadRequestException('the verification code is incorrect');
-      }
-      user.isEmailVerified = true;
-      user.verificationCode= null;
-      await this.userRepository.save(user);
-      return user;
+      await this.userCodeService.verify(user.id, 'verifyEmail', verificationCode);
+      await this.userRepository.update(user.id, { isEmailVerified: true, verificationCode: null });
+      return await this.findAccount(user.id);
     }
     catch (error) 
     {
@@ -211,13 +209,8 @@ export class UserService
   {
     try 
     {
-      const userFound = await this.userRepository.findOne({
-        where:{id: user.id}
-      })
-      if(!userFound) throw new BadRequestException('there is no user');
-      userFound.isNotificationEnable= !userFound.isNotificationEnable;
-      await this.userRepository.save(userFound);
-      return user;
+      await this.userRepository.update(user.id, { isNotificationEnable: !user.isNotificationEnable });
+      return await this.findAccount(user.id);
     }
     catch (error) 
     {

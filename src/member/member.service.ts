@@ -3,9 +3,10 @@ import { CreateMemberDto } from './dto/create-member.dto';
 import { UpdateMemberDto } from './dto/update-member.dto';
 import { User } from 'src/user/entities/user.entity';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Member } from './entities/member.entity';
-import { NotFoundError } from 'rxjs';
+import { isUUID } from 'class-validator';
+import { ValidRoles } from 'src/auth/interfaces/valid-roles.interface';
 
 @Injectable()
 export class MemberService 
@@ -60,7 +61,26 @@ export class MemberService
 
       throw new ForbiddenException('the user is not part from this group')
     }
+    if(member.isBanned)
+    {
+      throw new ForbiddenException('you are banned from this group')
+    }
     return member;
+  }
+
+  /** Los ids de quienes pueden ver una recomendación y su chat: los miembros de hoy, sin baneados ni invitados. */
+  async whoCanSee(recommendationId: string): Promise<Set<string>>
+  {
+    if(!isUUID(recommendationId)) return new Set();
+    const members = await this.memberRepository.find({
+      where:{
+        group:{ recommendations:{ id: recommendationId } },
+        isBanned: false,
+        role: In([ValidRoles.Admin, ValidRoles.User]),
+      },
+      relations:{ user: true },
+    });
+    return new Set(members.map(({user}) => user.id));
   }
 
   // async update(id: string, updateMemberDto: UpdateMemberDto, user: User) 

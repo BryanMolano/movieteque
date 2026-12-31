@@ -43,13 +43,9 @@ export class GroupController
     if(!file && (!createGroupDto|| Object.keys(createGroupDto).length === 0))
       throw new BadRequestException('there is not enough data for the group to be created')
 
-    if(file)
-    {
-      const image= await this.fileService.uploadProfileImage(file);
-      createGroupDto.imgUrl = image;
-    }
+    const image= file && await this.fileService.uploadProfileImage(file);
 
-    return this.groupService.create(createGroupDto, user)
+    return this.groupService.create(createGroupDto, user, image)
 
   }
 
@@ -61,7 +57,7 @@ export class GroupController
     @Param('id', ParseUUIDPipe) userId: string 
   ) 
   {
-    return this.groupService.findAll(paginationDto, userId);
+    return this.groupService.findAll(paginationDto, userId, user);
   }
   
 
@@ -72,23 +68,20 @@ export class GroupController
     @Param('id', ParseUUIDPipe) userId: string 
   ) 
   {
-    return this.groupService.findAllInvitedGroups(paginationDto, userId);
+    return this.groupService.findAllInvitedGroups(paginationDto, userId, user);
   }
 
 
   @Get(':id')
-  @UseGuards(AuthGuard())
-  findOne(
-    @Param('id', ParseUUIDPipe) id: string,
-    @GetUser() user: User,
-  ) 
+  @Auth(ValidRoles.Admin, ValidRoles.User)
+  findOne(@Param('id', ParseUUIDPipe) id: string) 
   {
-    return this.groupService.findOneComplete(id, user);
+    return this.groupService.findOneComplete(id);
   }
 
 
   @Get(':id/members')
-  @UseGuards(AuthGuard())
+  @Auth(ValidRoles.Admin, ValidRoles.User)
   getMembers(@Param('id', ParseUUIDPipe) id: string,
     @GetUser() user: User,
   ) 
@@ -118,23 +111,19 @@ export class GroupController
 
 
     const group = await this.groupService.findOne(id, user)
-    if(group)
+    let currentImage = group?.imgUrl;
+    if(file)
     {
-      let currentImage = group.imgUrl;
-      if(file)
-      {
-        if(currentImage)
-        { 
-          const urlParsed = new URL(currentImage)
-          let urlPathname = urlParsed.pathname
-          urlPathname = urlPathname.substring(1)
-          await this.fileService.deleteProfileImage(urlPathname)
-        }
-        currentImage= await this.fileService.uploadProfileImage(file);
+      if(currentImage)
+      { 
+        const urlParsed = new URL(currentImage)
+        let urlPathname = urlParsed.pathname
+        urlPathname = urlPathname.substring(1)
+        await this.fileService.deleteProfileImage(urlPathname)
       }
-      updateGroupDto.imgUrl = currentImage;
+      currentImage= await this.fileService.uploadProfileImage(file);
     }
-    return this.groupService.update(id, updateGroupDto, user);
+    return this.groupService.update(id, updateGroupDto, user, currentImage);
   }
 
 

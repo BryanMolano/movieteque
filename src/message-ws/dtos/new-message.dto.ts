@@ -1,10 +1,10 @@
-import { IsNotEmpty, IsString, IsUUID, MinLength } from 'class-validator';
+import { IsNotEmpty, IsString, IsUUID, Matches } from 'class-validator';
 
 export class NewMessageDto 
 {
 
   @IsString()
-  @MinLength(1)
+  @Matches(/\S/, {message: 'the message is empty'})
   message:string;
 
   @IsUUID()

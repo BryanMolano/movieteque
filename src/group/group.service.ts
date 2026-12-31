@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, InternalServerErro
 import { CreateGroupDto } from './dto/create-group.dto';
 import { UpdateGroupDto } from './dto/update-group.dto';
 import { InjectRepository} from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { Group, GroupType } from './entities/group.entity';
 import { PaginationDto } from './dto/pagination.dto';
 import { User } from 'src/user/entities/user.entity';
@@ -53,12 +53,13 @@ export class GroupService
   {
   }
 
-  async create(createGroupDto: CreateGroupDto, user: User) 
+  async create(createGroupDto: CreateGroupDto, user: User, imgUrl?: string) 
   {
     try
     {
       const group = this.groupRepository.create({
-        ...createGroupDto
+        ...createGroupDto,
+        imgUrl,
       })
       await this.groupRepository.save(group)
 
@@ -77,7 +78,7 @@ export class GroupService
     }
   }
 
-  async findAll(paginationDto: PaginationDto, userId: string) 
+  async findAll(paginationDto: PaginationDto, userId: string, viewer: User) 
   {
     try
     {
@@ -99,6 +100,7 @@ export class GroupService
             .from(Member, 'm')
             .where('m.group_id = group.id')
         }, 'membersCount')
+      if(viewer.id !== userId) this.onlyInCommon(query, viewer);
       const {entities, raw} = await query.getRawAndEntities()
       return entities.map((group, i)=>
       {
@@ -117,7 +119,7 @@ export class GroupService
     
   }
 
-  async findAllInvitedGroups(paginationDto: PaginationDto, userId: string) 
+  async findAllInvitedGroups(paginationDto: PaginationDto, userId: string, viewer: User) 
   {
     try
     {
@@ -137,6 +139,7 @@ export class GroupService
             .from(Member, 'm')
             .where('m.group_id = group.id')
         }, 'membersCount')
+      if(viewer.id !== userId) this.onlyInCommon(query, viewer);
       const {entities, raw} = await query.getRawAndEntities()
       return entities.map((group, i)=>
       {
@@ -155,32 +158,26 @@ export class GroupService
     
   }
 
-  async findOneComplete(id: string, user: User) 
+  /** Los grupos de otra persona solo se ven si quien pregunta también es miembro. */
+  private onlyInCommon(query: SelectQueryBuilder<Group>, viewer: User)
+  {
+    query.innerJoin('group.members', 'viewer', 'viewer.user_id = :viewerId AND viewer.isBanned = false AND viewer.role IN (:...memberRoles)', {
+      viewerId: viewer.id,
+      memberRoles: [ValidRoles.User, ValidRoles.Admin],
+    })
+  }
+
+  async findOneComplete(id: string) 
   {
     try
     {
-      const group = await this.groupRepository.findOne({
-        where:{
-          id: id,
-          // members:{
-          //   isBanned: false,
-          // }
-        },
-        relations:{
-          members: {
-            user:true,
-          },
-          recommendations:{
-            movie:true,
-            user:true,
-          }
-        }
-      })
-      if(!group)
-      {
-        throw new ForbiddenException('user is not in the group or is banned')
-      }
-      return group
+      // Cada lista se pide aparte: juntas, la base devuelve todas las combinaciones de miembros y recomendaciones
+      const [group, members, recommendations] = await Promise.all([
+        this.groupRepository.findOneByOrFail({ id }),
+        this.memberRepository.find({ where:{ group:{ id } }, relations:{ user:true } }),
+        this.recommendationRepository.find({ where:{ group:{ id } }, relations:{ movie:true, user:true } }),
+      ])
+      return { ...group, members, recommendations }
     }
     catch(error)
     {
@@ -252,10 +249,10 @@ export class GroupService
     }
   }
 
-  async update(id: string, updateGroupDto: UpdateGroupDto, user: User) 
+  async update(id: string, updateGroupDto: UpdateGroupDto, user: User, imgUrl?: string) 
   {
     await this.findOne(id, user); 
-    const updatedGroup = await this.groupRepository.preload({id: id, ...updateGroupDto});
+    const updatedGroup = await this.groupRepository.preload({id: id, ...updateGroupDto, imgUrl});
     if(!updatedGroup) throw new NotFoundException('group not found')
     await this.groupRepository.save(updatedGroup);
     return updatedGroup;
@@ -484,6 +481,7 @@ export class GroupService
     {
       const group = await this.groupRepository.findOneBy({id});
       if(!group) throw new NotFoundException('the group does not exist')
+      if(group.type !== GroupType.PUBLIC) throw new ForbiddenException('this group is private')
       const AlreadyAMember= await this.memberRepository.findOne({
         where:{
           user:{

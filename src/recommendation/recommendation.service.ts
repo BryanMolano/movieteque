@@ -11,6 +11,9 @@ import { Message } from './entities/message.entity';
 import { ActivateDesactivateRecommendationDto } from './dto/activate-desactivate.dto';
 import { RecommendationState } from './interfaces/recommendation-state';
 import { Member } from 'src/member/entities/member.entity';
+import { MemberService } from 'src/member/member.service';
+import { Interaction, InteractionType } from 'src/interaction/entities/interaction.entity';
+import { ValidRoles } from 'src/auth/interfaces/valid-roles.interface';
 import { MailService } from 'src/mail/mail.service';
 
 @Injectable()
@@ -24,6 +27,9 @@ export class RecommendationService
     private readonly messageRepository: Repository<Message>,
     @InjectRepository(Member)
     private readonly memberRepository: Repository<Member>,
+    @InjectRepository(Interaction)
+    private readonly interactionRepository: Repository<Interaction>,
+    private readonly memberService: MemberService,
     private readonly movieService : MovieService,
     private readonly groupService: GroupService,
     private readonly dataSource: DataSource,
@@ -66,7 +72,8 @@ export class RecommendationService
             id: group?.id,
           }
         },
-        relations: ['user'] 
+        relations: ['user'],
+        select: { id: true, user: { id: true, username: true, email: true } },
       });
 
       await queryRunner.commitTransaction();
@@ -138,38 +145,37 @@ export class RecommendationService
   {
     return `This action returns a #${id} recommendation`;
   }
-  async findOneComplete(id: string) 
+  async findOneComplete(id: string, user: User) 
   {
     try 
     {
-      const recommendation = await this.recommendationRepository.findOne({
-        where:{
-          id: id
-        },
-        relations: {
-          movie: true,
-          user: true,
-          group: {
-            members: {
-              user: true,
-            },
-          },
-          interactions: {
-            member: {
-              user: true,
-            }
-          },
-          messages: true,
-        }
+      // Si no existe, nadie la puede ver: se responde lo mismo que con una de otro grupo
+      if(!(await this.memberService.whoCanSee(id)).has(user.id)) throw new ForbiddenException('the user is not part from this group');
+
+      const recommendation = await this.recommendationRepository.findOneOrFail({
+        where:{ id },
+        relations: { movie: true, user: true, group: true },
       })
-      return recommendation;
+      // Una reseña privada solo la leen quien la escribió y quien recomendó
+      const visible = recommendation.user.id === user.id
+        ? { recommendation: { id } }
+        : [
+          { recommendation: { id }, type: InteractionType.PUBLIC },
+          { recommendation: { id }, member: { user: { id: user.id } } },
+        ];
+      // Cada lista se pide aparte: juntas, la base devuelve todas las combinaciones. Los mensajes tienen su propia ruta
+      const [members, interactions] = await Promise.all([
+        this.memberRepository.find({ where: { group: { id: recommendation.group.id } }, relations: { user: true } }),
+        this.interactionRepository.find({ where: visible, relations: { member: { user: true } } }),
+      ]);
+      return { ...recommendation, group: { ...recommendation.group, members }, interactions };
     }
     catch (error) 
     {
       this.handleDBExceptions(error)
     }
   }
-  async activateDesactivateRecommendation(activateDesactivateRecommendationDto: ActivateDesactivateRecommendationDto, groupId: string, user: User)
+  async activateDesactivateRecommendation(activateDesactivateRecommendationDto: ActivateDesactivateRecommendationDto, groupId: string, user: User, member: Member)
   {
     try
     {
@@ -178,10 +184,13 @@ export class RecommendationService
         where:{
           id: id,
           group: {id: groupId},
-        }
+        },
+        relations: { user: true },
       })
       if(recommendation)
       {
+        if(member.role !== ValidRoles.Admin && recommendation.user.id !== user.id)
+          throw new ForbiddenException('only an admin or the person who recommended it can activate or deactivate this recommendation');
         recommendation.recommendationState = recommendation.recommendationState === RecommendationState.Active ? RecommendationState.Inactive: RecommendationState.Active;
         await this.recommendationRepository.save(recommendation);
         return recommendation.recommendationState === RecommendationState.Active ? 'activated' : 'deactivated';

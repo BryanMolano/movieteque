@@ -32,7 +32,7 @@ export class InteractionController
     @Body() deleteInteractionDto: DeleteInteractionDto,
     @GetUser() user: User)
   {
-    return this.interactionService.delete(deleteInteractionDto);
+    return this.interactionService.delete(deleteInteractionDto, groupId, user);
   }
 
   @Patch(':id/:interactionId')
